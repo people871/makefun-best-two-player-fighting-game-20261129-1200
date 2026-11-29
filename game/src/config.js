@@ -221,6 +221,10 @@ export const ARENAS = {
     street: '#171223',
     neon: ['#ff2e88', '#00e5ff', '#ffd23f', '#7c4dff', '#39ff88'],
     signs: ['WARUNG KOPI', 'SILAT', 'NEON', '24 JAM', 'BAKSO', 'GORENGAN'],
+    // Visual-fix fields: grade = night tint applied to the fighter sprites
+    // (cool purple night / warm lantern night), glow = rim-light colour
+    // drawn behind each fighter, reflect = wet ground shows a reflection.
+    grade: 'cool', glow: '#ff2e88', reflect: true,
   },
   pasar: {
     id: 'pasar',
@@ -232,6 +236,7 @@ export const ARENAS = {
     street: '#241627',
     neon: ['#ff9f1c', '#ff2e88', '#ffd23f', '#39ff88', '#ff5c8a'],
     signs: ['SATE AYAM', 'ES TEH', 'KERUPUK', 'BATAGOR', 'CILOK', 'MAINAN'],
+    grade: 'warm', glow: '#ff9f1c', reflect: false,
   },
   stasiun: {
     id: 'stasiun',
@@ -243,6 +248,7 @@ export const ARENAS = {
     street: '#1a2432',
     neon: ['#00e5ff', '#ffd23f', '#ffffff', '#7ef0e0'],
     signs: ['KERETA API', 'PERON 2', 'JAKARTA', 'TIKET', 'KANTIN', 'JADWAL'],
+    grade: 'cool', glow: '#00e5ff', reflect: false,
   },
   rooftop: {
     id: 'rooftop',
@@ -254,6 +260,7 @@ export const ARENAS = {
     street: '#141a2e',
     neon: ['#7c4dff', '#00e5ff', '#ff2e88', '#ffd23f'],
     signs: ['NEON CITY', 'ROOFTOP', 'HOTEL', 'IKLAN', 'KOTA', '24 JAM'],
+    grade: 'cool', glow: '#7c4dff', reflect: false,
   },
   gang: {
     id: 'gang',
@@ -265,6 +272,7 @@ export const ARENAS = {
     street: '#201520',
     neon: ['#ff5c8a', '#39ff88', '#ffd23f', '#00e5ff'],
     signs: ['GRAFITI', 'HIP HOP', 'JALANAN', 'CREW', 'SENI', 'BEBAS'],
+    grade: 'warm', glow: '#ff5c8a', reflect: true,
   },
   sungai: {
     id: 'sungai',
@@ -276,6 +284,7 @@ export const ARENAS = {
     street: '#0e2233',
     neon: ['#7ef0e0', '#ffd23f', '#00e5ff', '#ff9f1c'],
     signs: ['DERMAGA', 'PERAHU', 'IKAN', 'SUNGAI', 'LAMPU', 'MALAM'],
+    grade: 'cool', glow: '#7ef0e0', reflect: true,
   },
 };
 

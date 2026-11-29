@@ -10,6 +10,17 @@ function prand(i, salt) {
   return x - Math.floor(x);
 }
 
+// '#rrggbb' -> 'rgba(r,g,b,a)'.
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// Crowd member x positions (shared by the crowd loop and the reflection pass).
+function crowdX(i) {
+  return 40 + i * ((VIEW_W - 80) / (CROWD_N - 1)) + prand(i, 7) * 14;
+}
+
 const SIGN_SPOTS = [
   { x: 60,  y: 175, w: 190, h: 64, size: 26 },
   { x: 300, y: 155, w: 150, h: 54, size: 30 },
@@ -28,6 +39,31 @@ export function drawArena(ctx, arena, t, excitement, bgNeon) {
     // signs, sky and wet street). Only the animated layers that still read
     // on top of it — rain and the crowd — are drawn procedurally below.
     ctx.drawImage(bgNeon, 0, 0, VIEW_W, VIEW_H);
+    // Top scrim so the HUD stays readable over the busy photo.
+    const scrim = ctx.createLinearGradient(0, 0, 0, 170);
+    scrim.addColorStop(0, 'rgba(5,3,12,0.5)');
+    scrim.addColorStop(1, 'rgba(5,3,12,0)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, VIEW_W, 170);
+    // Neon shimmer on the wet street: slow-drifting light streaks that tie
+    // the photo's street to the arena's neon palette.
+    for (let i = 0; i < 6; i++) {
+      const col = arena.neon[i % arena.neon.length];
+      const sx = (prand(i, 51) * VIEW_W + t * (0.3 + prand(i, 52) * 0.5)) % VIEW_W;
+      const sy = 640 + prand(i, 53) * 60;
+      const sw = 60 + prand(i, 54) * 120;
+      const sg = ctx.createLinearGradient(0, sy, 0, sy + 10);
+      sg.addColorStop(0, hexA(col, 0.20));
+      sg.addColorStop(1, hexA(col, 0));
+      ctx.fillStyle = sg;
+      ctx.fillRect(sx, sy, sw, 10);
+    }
+    // Drifting fog bands over the street.
+    for (let i = 0; i < 3; i++) {
+      const fx = (prand(i, 55) * VIEW_W + t * 0.25) % (VIEW_W + 400) - 200;
+      ctx.fillStyle = 'rgba(200,210,255,0.04)';
+      ctx.beginPath(); ctx.ellipse(fx, 560 + i * 40, 260, 18, 0, 0, Math.PI * 2); ctx.fill();
+    }
   } else {
     // Sky.
     const sky = ctx.createLinearGradient(0, 0, 0, 420);
@@ -50,37 +86,49 @@ export function drawArena(ctx, arena, t, excitement, bgNeon) {
       ctx.fillRect(wx, wy, 12, 16);
     }
 
-    // Moon + haze, drawn AFTER the buildings. It sits in the one gap the
-    // HUD leaves free at the top-right: below the meter help text (ends
-    // ~y=144) and above the neon signs (start y=195) — a small moon (r18)
-    // at (1120,165) clears both, and it never touches the P2 name (ends
-    // ~y=78), the pips, or the meter bar (y=108-126). (Session-2 nit: the
-    // old moon at (1120,70) overlapped the P2 name; y=105 put it on the
-    // meter bar, y=150 washed the help text.) The river moon stays
-    // low-left (240,90), clear of the P1 name and pips there.
+    // Moon: a plain disc for the city arenas (the old +20 halo washed the
+    // HUD text around it). The river moon keeps its soft halo — moonlight
+    // on water is the point of that arena.
     const moonX = arena.kind === 'river' ? 240 : 1120;
     const moonY = arena.kind === 'river' ? 90 : 165;
     const moonR = arena.kind === 'river' ? 26 : 18;
     ctx.fillStyle = '#ffe9a8';
     ctx.beginPath(); ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,233,168,0.12)';
-    ctx.beginPath(); ctx.arc(moonX, moonY, moonR + 20, 0, Math.PI * 2); ctx.fill();
+    if (arena.kind === 'river') {
+      ctx.fillStyle = 'rgba(255,233,168,0.12)';
+      ctx.beginPath(); ctx.arc(moonX, moonY, moonR + 20, 0, Math.PI * 2); ctx.fill();
+    }
 
-    // Neon signs with flicker (text + colours come from the arena config).
+    // Neon signs as hanging signboards: each board hangs from two wires,
+    // has a dark backing, a glow halo and a slight tilt, so it reads as
+    // part of the street instead of a floating UI box.
     for (let i = 0; i < SIGN_SPOTS.length; i++) {
       const s = SIGN_SPOTS[i];
       const text = arena.signs[i % arena.signs.length];
       const color = arena.neon[i % arena.neon.length];
       const fl = Math.sin(t * 0.11 + s.x) > -0.86 ? 1 : 0.25; // occasional buzz-out
+      const tilt = (prand(i, 41) - 0.5) * 0.06;
+      const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
       ctx.save();
       ctx.globalAlpha = fl;
-      ctx.shadowColor = color; ctx.shadowBlur = 22;
+      // Hanging wires from above.
+      ctx.strokeStyle = '#0f0a18'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx - s.w / 4, s.y - 26); ctx.lineTo(cx - s.w / 4, s.y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + s.w / 4, s.y - 26); ctx.lineTo(cx + s.w / 4, s.y); ctx.stroke();
+      ctx.translate(cx, cy);
+      ctx.rotate(tilt);
+      // Dark board + glow halo, then the neon frame and text.
+      ctx.shadowColor = color; ctx.shadowBlur = 26;
+      ctx.fillStyle = 'rgba(8,5,16,0.92)';
+      ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+      ctx.shadowBlur = 0;
       ctx.strokeStyle = color; ctx.lineWidth = 3;
-      ctx.strokeRect(s.x, s.y, s.w, s.h);
+      ctx.strokeRect(-s.w / 2, -s.h / 2, s.w, s.h);
       ctx.fillStyle = color;
       ctx.font = `900 ${s.size}px Arial, sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(text, s.x + s.w / 2, s.y + s.h / 2 + 1);
+      ctx.shadowColor = color; ctx.shadowBlur = 14;
+      ctx.fillText(text, 0, 1);
       ctx.restore();
     }
 
@@ -94,13 +142,20 @@ export function drawArena(ctx, arena, t, excitement, bgNeon) {
   }
 
   // Crowd silhouettes behind the fighters — they bounce with excitement.
+  // Each one carries a thin neon rim light on the street-light side, so
+  // they read as people in the scene rather than flat cutouts.
   for (let i = 0; i < CROWD_N; i++) {
-    const cx = 40 + i * ((VIEW_W - 80) / (CROWD_N - 1)) + prand(i, 7) * 14;
+    const cx = crowdX(i);
     const bounce = excitement > 0.4 ? Math.abs(Math.sin(t * 0.35 + i * 1.7)) * 22 * excitement : Math.sin(t * 0.06 + i) * 2;
     const ch = 52 + prand(i, 8) * 22;
     ctx.fillStyle = '#0a0616';
     ctx.beginPath(); ctx.arc(cx, GROUND_Y - ch - 8 - bounce, 11, 0, Math.PI * 2); ctx.fill();
     ctx.fillRect(cx - 12, GROUND_Y - ch - bounce, 24, ch);
+    const rim = arena.neon[(i * 2) % arena.neon.length];
+    ctx.strokeStyle = rim; ctx.globalAlpha = 0.5; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, GROUND_Y - ch - 8 - bounce, 11, -1.2, 0.9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 12, GROUND_Y - ch - bounce); ctx.lineTo(cx + 12, GROUND_Y - 4 - bounce); ctx.stroke();
+    ctx.globalAlpha = 1;
     // Raised arms when excited.
     if (excitement > 0.5) {
       ctx.strokeStyle = '#0a0616'; ctx.lineWidth = 5;
@@ -129,15 +184,16 @@ export function drawArena(ctx, arena, t, excitement, bgNeon) {
     ctx.fillRect(0, GROUND_Y, VIEW_W, VIEW_H - GROUND_Y);
     ctx.fillStyle = '#1e1830';
     ctx.fillRect(0, GROUND_Y, VIEW_W, 6);
-    // Wet-street neon reflections.
+    // Wet-street neon reflections: vertical streaks under each sign,
+    // fading downward into the dark street instead of flat boxes.
     for (let i = 0; i < SIGN_SPOTS.length; i++) {
       const s = SIGN_SPOTS[i];
       const color = arena.neon[i % arena.neon.length];
-      ctx.save();
-      ctx.globalAlpha = 0.16;
-      ctx.fillStyle = color;
-      ctx.fillRect(s.x + 10, GROUND_Y + 8, s.w - 20, 26);
-      ctx.restore();
+      const rg = ctx.createLinearGradient(0, GROUND_Y + 8, 0, GROUND_Y + 44);
+      rg.addColorStop(0, hexA(color, 0.20));
+      rg.addColorStop(1, hexA(color, 0));
+      ctx.fillStyle = rg;
+      ctx.fillRect(s.x + 10, GROUND_Y + 8, s.w - 20, 36);
     }
     // Puddle glints.
     for (let i = 0; i < 12; i++) {
@@ -145,6 +201,15 @@ export function drawArena(ctx, arena, t, excitement, bgNeon) {
       const pw = 40 + prand(i, 10) * 90;
       ctx.fillStyle = `rgba(0,229,255,${0.05 + 0.04 * Math.sin(t * 0.05 + i)})`;
       ctx.fillRect(px, GROUND_Y + 22 + prand(i, 11) * 60, pw, 5);
+    }
+  }
+
+  // Faint crowd reflections on the ground (after the ground fill, so they
+  // are visible; skipped on the river — the water has its own shimmer).
+  if (arena.kind !== 'river') {
+    for (let i = 0; i < CROWD_N; i++) {
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      ctx.beginPath(); ctx.ellipse(crowdX(i), GROUND_Y + 26, 13, 20, 0, 0, Math.PI * 2); ctx.fill();
     }
   }
 
@@ -192,8 +257,11 @@ function drawStreetDecor(ctx, t) {
 // --- Pasar Malam: food stalls with striped awnings, swaying paper lanterns,
 // steam rising from the carts. ---
 function drawMarketDecor(ctx, t) {
-  // Stalls sit low (awning ~350, counter 370–440) so they read as background
+  // Stalls sit low (awning ~350, counter 372–438) so they read as background
   // behind the fighters instead of black blocks across the fight zone.
+  // Each stall is built in depth: back shadow against the street, support
+  // posts, a scalloped striped awning, a planked counter with goods on
+  // top, and a warm light pool spilling onto the ground.
   const stalls = [
     { x: 0, w: 200, awn: '#ff2e88', label: 'SATE' },
     { x: 320, w: 190, awn: '#00e5ff', label: 'BAKSO' },
@@ -201,17 +269,50 @@ function drawMarketDecor(ctx, t) {
     { x: 1110, w: 170, awn: '#39ff88', label: 'CILOK' },
   ];
   for (const s of stalls) {
-    // Striped awning.
+    // Back shadow: the stall sits against the dark street, not floating.
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(s.x + 8, 356, s.w, 92);
+    // Support posts.
+    ctx.fillStyle = '#1c0f16';
+    ctx.fillRect(s.x + 6, 368, 8, 70);
+    ctx.fillRect(s.x + s.w - 14, 368, 8, 70);
+    // Scalloped striped awning.
     for (let i = 0; i < 6; i++) {
       ctx.fillStyle = i % 2 === 0 ? s.awn : '#f8fafc';
-      ctx.fillRect(s.x + i * (s.w / 6), 350, s.w / 6, 20);
+      const ax = s.x + i * (s.w / 6);
+      ctx.fillRect(ax, 350, s.w / 6, 18);
+      ctx.beginPath(); ctx.arc(ax + s.w / 12, 368, s.w / 12, 0, Math.PI); ctx.fill();
     }
-    // Counter + goods.
-    ctx.fillStyle = '#2a1626';
-    ctx.fillRect(s.x, 370, s.w, 70);
+    // Planked counter: dark wood with plank lines.
+    ctx.fillStyle = '#3a2418';
+    ctx.fillRect(s.x, 372, s.w, 66);
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 2;
+    for (let py = 388; py < 438; py += 16) {
+      ctx.beginPath(); ctx.moveTo(s.x, py); ctx.lineTo(s.x + s.w, py); ctx.stroke();
+    }
+    // Goods on the counter lip: little skewers / cups / jars.
+    for (let gi = 0; gi < 5; gi++) {
+      const gx = s.x + 18 + gi * (s.w - 36) / 4;
+      ctx.fillStyle = ['#ffd23f', '#ff9f1c', '#f8fafc', '#39ff88', '#ff2e88'][gi % 5];
+      ctx.beginPath(); ctx.arc(gx, 370, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    // Label on the counter front, lit by the stall light.
     ctx.fillStyle = s.awn;
+    ctx.shadowColor = s.awn; ctx.shadowBlur = 10;
     ctx.font = '900 22px Arial, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(s.label, s.x + s.w / 2, 408);
+    ctx.shadowBlur = 0;
+    // Warm light pool spilling onto the ground under the stall.
+    const pool = ctx.createRadialGradient(s.x + s.w / 2, 440, 6, s.x + s.w / 2, 440, s.w * 0.6);
+    pool.addColorStop(0, 'rgba(255,159,28,0.14)');
+    pool.addColorStop(1, 'rgba(255,159,28,0)');
+    ctx.fillStyle = pool;
+    ctx.fillRect(s.x - 20, 420, s.w + 40, 60);
+    // Hanging lantern under the awning corner.
+    ctx.fillStyle = '#ff9f1c';
+    ctx.shadowColor = '#ff9f1c'; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.ellipse(s.x + s.w - 18, 386, 8, 11, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
     // Steam puffs rising from the cart.
     for (let k = 0; k < 3; k++) {
       const ph = (t * 0.7 + k * 40 + s.x) % 120;
@@ -290,6 +391,23 @@ function drawStationDecor(ctx, t) {
 // --- Rooftop: blinking antenna lights, a water tower, AC boxes, stars,
 // and a slow distant plane. ---
 function drawRooftopDecor(ctx, t) {
+  // Distant skyline silhouette along the horizon + a haze band above it,
+  // so the roof reads as high above the city instead of floating in a void.
+  ctx.fillStyle = '#0a0f22';
+  const skyline = [[0, 410, 130, 60], [130, 380, 110, 90], [240, 420, 90, 50], [330, 390, 120, 80], [450, 415, 100, 55], [550, 385, 130, 85], [680, 420, 90, 50], [770, 395, 120, 75], [890, 415, 110, 55], [1000, 390, 120, 80], [1120, 420, 160, 50]];
+  for (const [bx, by, bw, bh] of skyline) ctx.fillRect(bx, by, bw, bh);
+  for (let i = 0; i < 40; i++) {
+    const wx = prand(i, 61) * VIEW_W;
+    const wy = 395 + prand(i, 62) * 60;
+    ctx.fillStyle = `rgba(255,${190 + Math.floor(prand(i, 63) * 50)},110,${0.25 + prand(i, 64) * 0.4})`;
+    ctx.fillRect(wx, wy, 3, 4);
+  }
+  const haze = ctx.createLinearGradient(0, 370, 0, 470);
+  haze.addColorStop(0, 'rgba(124,77,255,0)');
+  haze.addColorStop(0.6, 'rgba(124,77,255,0.10)');
+  haze.addColorStop(1, 'rgba(124,77,255,0)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, 370, VIEW_W, 100);
   // Stars.
   for (let i = 0; i < 60; i++) {
     const sx = prand(i, 21) * VIEW_W;

@@ -359,14 +359,7 @@ export class Game {
     drawArena(ctx, this.arena, this.t, this.excitement, this.sprites ? this.sprites.bgNeon : null);
     // Draw the fighter further back first (lower y = further).
     const order = this.p1.y <= this.p2.y ? [this.p1, this.p2] : [this.p2, this.p1];
-    for (const f of order) drawFighter(ctx, f, this.t, this.sprites);
-    // Foreground floor lip: hides the cut bottom edge of the generated
-    // stance sprites whose feet are cropped (asep/agus/siti/laila/andriana
-    // are sunk below the ground line); harmless when sprites are off.
-    if (this.sprites) {
-      ctx.fillStyle = 'rgba(5,3,12,0.45)';
-      ctx.fillRect(0, GROUND_Y + 4, VIEW_W, VIEW_H - GROUND_Y - 4);
-    }
+    for (const f of order) drawFighter(ctx, f, this.t, this.sprites, this.arena);
     // Particles.
     for (const p of this.particles) {
       ctx.globalAlpha = Math.max(0, p.life / 25);

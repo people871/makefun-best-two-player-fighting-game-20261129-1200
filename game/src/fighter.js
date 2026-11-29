@@ -28,6 +28,7 @@ export class Fighter {
     this.pulseCount = 0;
     this.roundsWon = 0;
     this.airborne = false;
+    this.landT = 99;     // frames since last landing (99 = settled, no squash)
     this.blocking = false;
     this.crouching = false;
     this.comboGiven = 0;  // hits landed in the current combo (as attacker)
@@ -219,10 +220,13 @@ export class Fighter {
   }
 
   applyPhysics() {
+    const wasAir = !this.grounded;
     if (!this.grounded || this.vy < 0) this.vy += GRAVITY;
     this.x += this.vx;
     this.y += this.vy;
     if (this.y >= GROUND_Y) {
+      // Fresh landing: render.js squashes the sprite for a few frames.
+      if (wasAir) this.landT = 0;
       if (!this.grounded && this.vy > 6) this.landedHard = true;
       // Landing from a jump kick: recovery frames, cannot act immediately.
       if (!this.grounded && this.airKick) {
@@ -235,6 +239,8 @@ export class Fighter {
     }
     if (this.x < STAGE_LEFT) this.x = STAGE_LEFT;
     if (this.x > STAGE_RIGHT) this.x = STAGE_RIGHT;
+    // Landing-squash clock: counts up after a landing (99 = settled).
+    if (this.grounded) { if (this.landT < 99) this.landT++; } else this.landT = 99;
     // Friction on the ground when not walking/attacking.
     if (this.grounded && (this.state === 'idle' || this.state === 'crouch')) this.vx *= 0.6;
   }

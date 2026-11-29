@@ -3,7 +3,6 @@
 // (title / select / VS / KO / match end). No image assets anywhere.
 import { VIEW_W, VIEW_H, GROUND_Y, ROSTER_ORDER, FIGHTERS, ARENAS, ARENA_ORDER, AI_LEVELS } from './config.js';
 import { DUMMY_MODES } from './ai.js';
-import { SPRITE_SINK } from './sprites.js';
 
 function limb(ctx, x1, y1, x2, y2, color, w) {
   ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = 'round';
@@ -12,10 +11,15 @@ function limb(ctx, x1, y1, x2, y2, color, w) {
 
 // Pose = joint offsets relative to the fighter's feet position (x, groundY).
 // f = facing (+1 right, -1 left). Returns the drawn skeleton.
-// `sprites` is the loaded sprite set (null = procedural vector fallback).
-export function drawFighter(ctx, f, t, sprites) {
-  const sprite = sprites && sprites.fighters && sprites.fighters[f.def.id];
-  if (sprite) drawSpriteFighter(ctx, f, t, sprite, sprites);
+// `sprites` is the loaded sprite set (null = procedural vector fallback);
+// `arena` supplies the night grade / glow / reflection for the sprite path.
+export function drawFighter(ctx, f, t, sprites, arena) {
+  const entry = sprites && sprites.fighters && sprites.fighters[f.def.id];
+  // Grounding (both paths): the contact shadow, the arena rim glow and —
+  // on wet arenas — the floor reflection are drawn BEFORE the body, so the
+  // fighter stands ON them instead of floating above the ground line.
+  drawGrounding(ctx, f, arena, entry);
+  if (entry) drawSpriteFighter(ctx, f, t, entry, arena);
   else drawProceduralFighter(ctx, f, t);
 
   // Super/special flash ring (both paths).
@@ -28,48 +32,167 @@ export function drawFighter(ctx, f, t, sprites) {
   }
 }
 
-// Generated stance sprite (one frame per fighter): lean/bob/squash/rotate
-// sells the motion; the attack itself reads through the lean + flash ring +
-// hit sparks, since there is no per-move sprite frame.
-function drawSpriteFighter(ctx, f, t, sprite, sprites) {
+// Drawn height of a fighter sprite; the width follows the sprite's own
+// aspect ratio (the trimmed sprites are NOT square — drawing them into a
+// 230x230 box would stretch them). Feet stay anchored at f.y.
+const SPRITE_H = 230;
+function spriteSize(entry) {
+  return { w: SPRITE_H * entry.w / entry.h, h: SPRITE_H };
+}
+
+// Grounding: contact shadow + arena rim glow + wet-floor reflection.
+// Drawn before the body so the fighter stands ON the scene, not pasted
+// above it. The shadow shrinks and fades as the fighter jumps, and
+// stretches long when KO'd flat on the ground.
+function drawGrounding(ctx, f, arena, entry) {
+  const glow = (arena && arena.glow) || '#ff2e88';
+  const gy = GROUND_Y;
+  // Wet-ground reflection (sprite path only, reflective arenas, not KO):
+  // the pre-flipped copy, top edge exactly at the ground line, fading as
+  // the fighter rises into the air.
+  if (entry && arena && arena.reflect && f.state !== 'ko' && entry.refl) {
+    const airH = Math.max(0, gy - f.y);
+    const { w, h } = spriteSize(entry);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.25, 1 - airH / 200);
+    ctx.drawImage(entry.refl, f.x - w / 2, gy + 2, w, h * 0.42);
+    ctx.restore();
+  }
+  // Contact shadow: soft radial ellipse on the ground line.
+  const airH = Math.max(0, gy - f.y);
+  const shrink = Math.max(0.35, 1 - airH / 260);
+  const ko = f.state === 'ko';
+  const rx = ko ? 120 : 62 * shrink;
+  const ry = ko ? 8 : 10 * shrink;
+  const alpha = ko ? 0.35 : 0.42 * shrink;
+  const sx = ko ? f.x - f.facing * 40 : f.x;
+  ctx.save();
+  ctx.translate(sx, gy + 6);
+  ctx.scale(rx / ry, 1);
+  const sh = ctx.createRadialGradient(0, 0, 0, 0, 0, ry);
+  sh.addColorStop(0, `rgba(0,0,0,${alpha})`);
+  sh.addColorStop(0.7, `rgba(0,0,0,${alpha * 0.45})`);
+  sh.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = sh;
+  ctx.beginPath(); ctx.arc(0, 0, ry, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // Neon rim glow behind the body, in the arena's light colour — the
+  // sprite is lit by the same neon as the street it stands in.
+  if (!ko) {
+    ctx.save();
+    const g = ctx.createRadialGradient(f.x, f.y - 110, 10, f.x, f.y - 110, 150);
+    g.addColorStop(0, hexA(glow, 0.20));
+    g.addColorStop(1, hexA(glow, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(f.x - 150, f.y - 260, 300, 300);
+    ctx.restore();
+  }
+}
+
+// '#rrggbb' -> 'rgba(r,g,b,a)'.
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// Generated stance sprite (one frame per fighter). The motion is sold by
+// the pose, not by sliding a still photo: attacks wind up (coil back,
+// squash), then lunge forward (lean in, stretch, afterimages, swoosh
+// crescent), then ease back; landings squash; KO lies exactly flat.
+function drawSpriteFighter(ctx, f, t, entry, arena) {
   const dir = f.facing;
   const st = f.state;
-  const H = 230, W = 230;
-  const sink = SPRITE_SINK[f.def.id] || 0;
-  const gy = f.y + sink;
-  let rot = 0, bobY = 0, squash = 1, shiftX = 0;
+  const { w: W, h: H } = spriteSize(entry);
+  const gy = f.y;
+
+  // Night-graded image for this arena; hit flash (white) / hit tint (red)
+  // override the grade for a few frames.
+  const grade = arena && arena.grade === 'warm' ? 'warm' : 'cool';
+  let img = entry[grade];
+  if (f.flash > 0) img = entry.flash;
+  else if (st === 'hit') img = entry.tint;
 
   if (st === 'ko') {
-    // Lying flat: rotate the sprite ~83° around the feet point.
+    // Lying flat: exactly 90°, body on the ground, head away from the foe.
     ctx.save();
-    ctx.translate(f.x, f.y);
-    ctx.rotate(dir * 1.45);
-    ctx.drawImage(sprite, -W / 2, -H, W, H);
+    ctx.translate(f.x, f.y - W / 2);
+    ctx.rotate(-dir * Math.PI / 2);
+    ctx.drawImage(img, -W / 2, -H / 2, W, H);
     ctx.restore();
     return;
   }
+
+  let rot = 0, bobY = 0, squash = 1, stretch = 1, shiftX = 0;
+  let ghosts = 0, swoosh = false;
+
+  // Landing squash: fighter.landT counts frames since landing (99 = settled).
+  const land = f.landT ?? 99;
+  if (f.grounded && land < 8) {
+    const p = land / 8;
+    squash = 0.84 + 0.16 * p;
+    stretch = 1.06 - 0.06 * p;
+  }
+
   if (st === 'idle') { bobY = Math.sin(t * 0.08 + f.side) * 3; rot = dir * 0.02; }
   else if (st === 'walk') { bobY = -Math.abs(Math.sin(t * 0.35)) * 3; }
   else if (st === 'crouch' || (f.moveKey === 'low' && st === 'attack')) { squash = 0.82; }
   else if (st === 'attack' && f.move) {
-    const prog = Math.min(1, (f.moveT || 0) / Math.max(1, f.move.startup));
-    rot = dir * 0.13 * prog;
-    shiftX = dir * 12 * prog;
+    const mv = f.move, mt = f.moveT || 0;
+    if (mt < mv.startup) {
+      // Wind-up: coil back and squash down before the strike.
+      const p = mt / Math.max(1, mv.startup);
+      rot = -dir * 0.10 * p;
+      shiftX = -dir * 10 * p;
+      squash = 1 - 0.06 * p;
+    } else if (mt < mv.startup + mv.active) {
+      // Active: lunge forward, lean in, stretch, afterimages + swoosh.
+      rot = dir * 0.16;
+      shiftX = dir * 16;
+      stretch = 1.06;
+      ghosts = (f.moveKey === 'special' || f.moveKey === 'super') ? 3 : 2;
+      swoosh = true;
+    } else {
+      // Recovery: ease back to neutral.
+      const p = Math.min(1, (mt - mv.startup - mv.active) / Math.max(1, mv.recovery));
+      rot = dir * 0.16 * (1 - p);
+      shiftX = dir * 16 * (1 - p);
+      stretch = 1.06 - 0.06 * p;
+    }
   }
   else if (st === 'hit') { rot = -dir * 0.08; shiftX = -dir * 4; }
   else if (st === 'blockstun') { rot = -dir * 0.06; }
   else if (st === 'win') { bobY = -8 + Math.sin(t * 0.1) * 3; }
   if (!f.grounded && st === 'jump') rot = dir * 0.08;
 
-  // Hit flash (white) / hit tint (red) use pre-tinted copies made at load.
-  let img = sprite;
-  if (f.flash > 0 && sprites.fightersFlash) img = sprites.fightersFlash[f.def.id] || sprite;
-  else if (st === 'hit' && sprites.fightersTint) img = sprites.fightersTint[f.def.id] || sprite;
+  // Afterimages trail behind the lunge.
+  for (let gi = ghosts; gi >= 1; gi--) {
+    ctx.save();
+    ctx.globalAlpha = 0.16 / gi;
+    ctx.translate(f.x + shiftX - dir * 14 * gi, gy + bobY);
+    ctx.rotate(rot);
+    ctx.scale(dir * stretch, squash);
+    ctx.drawImage(img, -W / 2, -H, W, H);
+    ctx.restore();
+  }
+  // Swoosh crescent sweeping toward the foe.
+  if (swoosh && f.move) {
+    const col = f.move.flash || '#ffffff';
+    const cy = gy - 110;
+    const r = 70 + (f.move.range || 80) * 0.35;
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = col; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.shadowColor = col; ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.arc(f.x + dir * 30, cy, r, dir > 0 ? -0.9 : Math.PI - 0.9, dir > 0 ? 0.9 : Math.PI + 0.9);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.save();
   ctx.translate(f.x + shiftX, gy + bobY);
   ctx.rotate(rot);
-  ctx.scale(dir, squash);
+  ctx.scale(dir * stretch, squash);
   ctx.drawImage(img, -W / 2, -H, W, H);
   ctx.restore();
 }
@@ -392,9 +515,16 @@ export function drawSelect(ctx, g) {
     ctx.lineWidth = isP1 || isP2 ? 5 : 2;
     ctx.strokeRect(x, y, cw, h);
     // Portrait: generated close-up when sprites are loaded, else the
-    // procedural vector head + shoulders (fallback).
+    // procedural vector head + shoulders (fallback). The portrait is a
+    // square 552x552 canvas drawn square, so it never stretches; a soft
+    // glow in the fighter's accent colour seats it in the card.
     const portrait = g.sprites && g.sprites.portraits && g.sprites.portraits[id];
     if (portrait) {
+      const pg = ctx.createRadialGradient(x + cw / 2, y + 74, 8, x + cw / 2, y + 74, 78);
+      pg.addColorStop(0, hexA(d.colors.accent, 0.30));
+      pg.addColorStop(1, hexA(d.colors.accent, 0));
+      ctx.fillStyle = pg;
+      ctx.fillRect(x, y, cw, 150);
       ctx.drawImage(portrait, x + 10, y + 14, 120, 120);
     } else {
       ctx.fillStyle = d.colors.skin;
@@ -417,7 +547,8 @@ export function drawSelect(ctx, g) {
     });
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffffff'; ctx.font = '900 26px Arial, sans-serif';
-    ctx.fillText(d.name, x + cw / 2, y + 168);
+    // maxWidth keeps the longest name (ANDRIANA) inside the 140 px card.
+    ctx.fillText(d.name, x + cw / 2, y + 168, 128);
     ctx.fillStyle = '#ffd23f'; ctx.font = '700 13px Arial, sans-serif';
     ctx.fillText(d.style, x + cw / 2, y + 192);
     // Special + super names fill the lower half of the card (maxWidth keeps
@@ -449,7 +580,18 @@ export function drawVS(ctx, g) {
   const p1p = g.sprites && g.sprites.portraits && g.sprites.portraits[p1.def.id];
   const p2p = g.sprites && g.sprites.portraits && g.sprites.portraits[p2.def.id];
   if (p1p && p2p) {
-    // Generated portraits, large, flanking the VS.
+    // Generated portraits, large, flanking the VS — each seated in a soft
+    // glow of its fighter's accent colour.
+    const g1 = ctx.createRadialGradient(VIEW_W / 2 - 260, 250, 10, VIEW_W / 2 - 260, 250, 190);
+    g1.addColorStop(0, hexA(p1.def.colors.accent, 0.30));
+    g1.addColorStop(1, hexA(p1.def.colors.accent, 0));
+    ctx.fillStyle = g1;
+    ctx.fillRect(VIEW_W / 2 - 450, 60, 380, 380);
+    const g2 = ctx.createRadialGradient(VIEW_W / 2 + 260, 250, 10, VIEW_W / 2 + 260, 250, 190);
+    g2.addColorStop(0, hexA(p2.def.colors.accent, 0.30));
+    g2.addColorStop(1, hexA(p2.def.colors.accent, 0));
+    ctx.fillStyle = g2;
+    ctx.fillRect(VIEW_W / 2 + 70, 60, 380, 380);
     ctx.drawImage(p1p, VIEW_W / 2 - 260 - 150, 100, 300, 300);
     ctx.drawImage(p2p, VIEW_W / 2 + 260 - 150, 100, 300, 300);
     ctx.fillStyle = p1.def.colors.shirt;
